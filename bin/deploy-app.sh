@@ -17,6 +17,14 @@ set -a
 . "$ENV_FILE"
 set +a
 
+# Validate before any Docker operation, including interrupted-cutover recovery.
+# Only constant arguments are permitted; this is not a general Docker flag hook.
+case "${DISABLE_MPTCP-0}" in
+  0) MPTCP_ARG="" ;;
+  1) MPTCP_ARG="--sysctl net.mptcp.enabled=0" ;;
+  *) echo "deploy-app: DISABLE_MPTCP must be 0 or 1" >&2; exit 64 ;;
+esac
+
 MODE="deploy"
 REQUESTED_SHA=""
 RESTORE_EXPECT_IMAGE=""
@@ -162,7 +170,7 @@ run_container() {
 
   if [ -n "${CONTAINER_ENV_FILE:-}" ]; then
     if [ "$restart_policy" = "yes" ]; then
-      docker run -d $NETWORK_ARG \
+      docker run -d $NETWORK_ARG $MPTCP_ARG \
         --name "$container_name" \
         --restart unless-stopped \
         --env-file "$CONTAINER_ENV_FILE" \
@@ -171,7 +179,7 @@ run_container() {
       return
     fi
 
-    docker run -d $NETWORK_ARG \
+    docker run -d $NETWORK_ARG $MPTCP_ARG \
       --name "$container_name" \
       --env-file "$CONTAINER_ENV_FILE" \
       -p "127.0.0.1:${host_port}:${CONTAINER_PORT}" \
@@ -180,7 +188,7 @@ run_container() {
   fi
 
   if [ "$restart_policy" = "yes" ]; then
-    docker run -d $NETWORK_ARG \
+    docker run -d $NETWORK_ARG $MPTCP_ARG \
       --name "$container_name" \
       --restart unless-stopped \
       -p "127.0.0.1:${host_port}:${CONTAINER_PORT}" \
@@ -188,7 +196,7 @@ run_container() {
     return
   fi
 
-  docker run -d $NETWORK_ARG \
+  docker run -d $NETWORK_ARG $MPTCP_ARG \
     --name "$container_name" \
     -p "127.0.0.1:${host_port}:${CONTAINER_PORT}" \
     "$image"

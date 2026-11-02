@@ -333,6 +333,22 @@ LOG_FILE=/opt/app-one/deploy.log
 The app ID in the URL maps to `/etc/deploy-manager/apps/<app-id>.env`. For
 example, `/deploy/app-one` maps to `/etc/deploy-manager/apps/app-one.env`.
 
+## Per-app MPTCP mitigation
+
+For an app using the standard Docker launcher, set `DISABLE_MPTCP=1` in its
+root-owned `/etc/deploy-manager/apps/<app-id>.env` to add
+`--sysctl net.mptcp.enabled=0` to candidate, production and rollback starts.
+Unset or `0` preserves existing behavior. Other values, including an explicit
+empty value, fail before any Docker operation. This setting applies only to
+the apps that opt in; stateful runtime helpers have separate launch paths.
+
+Existing containers must be recreated with the option. A host sysctl change
+does not change their network namespaces, and a container restart alone does
+not add a Docker sysctl. Preserve runtime settings and data, retain a rollback
+container, and verify health and namespace listeners after each recreation.
+The launcher is part of the privileged plane: updating another host requires
+a deliberate bootstrap re-run as described in `docs/self-update.md`.
+
 ## App Repo Requirements
 
 Each app repo should have:
