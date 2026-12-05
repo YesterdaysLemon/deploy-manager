@@ -303,6 +303,11 @@ Do not change the timer to copy those files from
 `/opt/deploy-manager-current`. That would collapse the privilege boundary this
 design exists to preserve.
 
+The per-app `DISABLE_MPTCP` option also lives in the root-owned
+`bin/deploy-app.sh`. Automatic service updates do not install it; another host
+needs a deliberate bootstrap re-run before its app settings can use the option.
+Changing an app's setting alone does not require a manager service restart.
+
 ## Disable automatic checks
 
 Disabling the timer does not stop or alter the running manager:

@@ -475,6 +475,84 @@ test("the root wrapper passes recovery through with only an app id", () => {
   assert.equal(runWrapper(["--recover"]).status, 64);
 });
 
+delete process.env.DISABLE_MPTCP;
+
+function assertMptcpArgs(line, enabled, detail) {
+  const args = line.trim().split(/\s+/);
+  const count = args.filter(arg => arg === "--sysctl").length;
+  assert.equal(count, enabled ? 1 : 0, detail);
+  if (enabled) {
+    assert.equal(args[args.indexOf("--sysctl") + 1], "net.mptcp.enabled=0", detail);
+  } else {
+    assert.ok(!args.some(arg => arg.startsWith("net.mptcp.")), detail);
+  }
+}
+
+for (const flag of [undefined, "0", "1"]) {
+  for (const withEnvFile of [false, true]) {
+    for (const withNetwork of [false, true]) {
+      test("MPTCP=" + (flag ?? "unset") + ", env-file=" + withEnvFile + ", network=" + withNetwork + " preserves candidate/production arguments", () => {
+        const env = {};
+        if (flag !== undefined) env.DISABLE_MPTCP = flag;
+        if (withEnvFile) env.CONTAINER_ENV_FILE = "/fixture/runtime.env";
+        if (withNetwork) env.DOCKER_NETWORK = "sidecar-net";
+        const result = runRollout({ env });
+        assert.equal(result.status, 0, result.detail);
+        const runs = result.calls.split(/\r?\n/).filter(line => line.startsWith("run "));
+        assert.equal(runs.length, 2, result.detail);
+        for (const [index, name, port, restart] of [[0, "test-app-candidate", 3101, ""], [1, "test-app", 3100, " --restart unless-stopped"]]) {
+          const expected = "run -d" + (withNetwork ? " --network sidecar-net" : "") + (flag === "1" ? " --sysctl net.mptcp.enabled=0" : "") + " --name " + name + restart + (withEnvFile ? " --env-file /fixture/runtime.env" : "") + " -p 127.0.0.1:" + port + ":8080 " + NEW_IMAGE;
+          assert.equal(runs[index], expected, result.detail);
+          assertMptcpArgs(runs[index], flag === "1", result.detail);
+        }
+      });
+    }
+  }
+}
+
+for (const withEnvFile of [false, true]) {
+  test("production failure rollback retains MPTCP=0 with env-file=" + withEnvFile, () => {
+    const env = { DISABLE_MPTCP: "1", FAIL_NEW_RUN: "1", DOCKER_NETWORK: "sidecar-net" };
+    if (withEnvFile) env.CONTAINER_ENV_FILE = "/fixture/runtime.env";
+    const result = runRollout({ env });
+    assert.equal(result.status, 1, result.detail);
+    assert.match(result.log, /reason=docker_run_failed_rolled_back/, result.detail);
+    const runs = result.calls.split(/\r?\n/).filter(line => line.startsWith("run "));
+    assert.equal(runs.length, 3, result.detail);
+    runs.forEach(line => assertMptcpArgs(line, true, result.detail));
+    assert.ok(runs[2].endsWith(" " + OLD_IMAGE), result.detail);
+    assert.equal(result.cutoverLeft, false, result.detail);
+  });
+
+  test("interrupted-cutover recovery retains MPTCP=0 with env-file=" + withEnvFile, () => {
+    const env = { DISABLE_MPTCP: "1", DOCKER_NETWORK: "sidecar-net" };
+    if (withEnvFile) env.CONTAINER_ENV_FILE = "/fixture/runtime.env";
+    const result = runRollout({ args: "--recover", cutoverRecord: "old_image=" + OLD_IMAGE + "\nnew_image=" + NEW_IMAGE + "\nsha=" + SHA + "\n", env });
+    assert.equal(result.status, 0, result.detail);
+    const runs = result.calls.split(/\r?\n/).filter(line => line.startsWith("run "));
+    assert.equal(runs.length, 1, result.detail);
+    assertMptcpArgs(runs[0], true, result.detail);
+    assert.ok(runs[0].endsWith(" " + OLD_IMAGE), result.detail);
+    assert.equal(result.cutoverLeft, false, result.detail);
+  });
+}
+
+for (const invalidFlag of ["", "2", "-1", "yes", "1 --privileged", "0;unexpected"]) {
+  for (const recover of [false, true]) {
+    test("invalid MPTCP flag " + JSON.stringify(invalidFlag) + " fails before any Docker operation, recovery=" + recover, () => {
+      const options = { env: { DISABLE_MPTCP: invalidFlag } };
+      if (recover) {
+        options.args = "--recover";
+        options.cutoverRecord = "old_image=" + OLD_IMAGE + "\nsha=" + SHA + "\n";
+      }
+      const result = runRollout(options);
+      assert.equal(result.status, 64, result.detail);
+      assert.equal(result.calls, "", result.detail);
+      if (recover) assert.equal(result.cutoverLeft, true, result.detail);
+    });
+  }
+}
+
 // --- The approval gate (docs/approval.md). These runs are asynchronous: the
 // rollout opens an ask and waits, and the test answers it like a phone would.
 
